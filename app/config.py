@@ -18,7 +18,11 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     gemini_chat_model: str = "gemini-3.8-flash"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_dim: int = 384
     database_url: str = "postgresql:///rag_kb?host=/tmp&port=5432"
+    top_k: int = 4
+    chunk_size: int = 120
+    chunk_overlap: int = 24
 
 
 @lru_cache

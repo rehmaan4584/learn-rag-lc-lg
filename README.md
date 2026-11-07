@@ -58,9 +58,49 @@ Check `http://127.0.0.1:8000/health`. It should return `{"status":"ok"}`.
 
 The generated documents are synthetic examples for development, not real company policies. They are written under `data/` and are intentionally excluded from Git.
 
+## Phase 1 - Raw SDK RAG
+
+Phase 1 adds the ingestion and query pipelines. Retrieval uses pgvector, embeddings run locally with the `all-MiniLM-L6-v2` model (384 dimensions, ONNX runtime via `fastembed`, so no PyTorch and no API quota), and answers come from Gemini.
+
+### One-time database setup
+
+```bash
+createdb -h /tmp -p 5432 rag_kb
+createdb -h /tmp -p 5432 rag_kb_test
+psql -h /tmp -p 5432 -d rag_kb -c "CREATE EXTENSION IF NOT EXISTS vector;"
+psql -h /tmp -p 5432 -d rag_kb_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
+```
+
+### Ingest the documents
+
+Chunking and embedding happen here; the result is written to the `chunks` table.
+
+```bash
+python -m app.ingest
+```
+
+### Ask a question
+
+```bash
+uvicorn app.main:app --reload
+curl -s http://127.0.0.1:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"question": "How many annual leave days do employees get?"}'
+```
+
+The response contains the generated answer and the source chunks it used. This endpoint requires `GEMINI_API_KEY` in `.env`.
+
+### Tests
+
+```bash
+python -m pytest
+```
+
+The retrieval tests run against the `rag_kb_test` database and are skipped automatically when it is unavailable.
+
 ## PostgreSQL options
 
-Phase 1 will connect to PostgreSQL with pgvector. The default `DATABASE_URL` in `.env.example` uses the local Homebrew PostgreSQL socket at `/tmp` on port `5432`.
+Phase 1 connects to PostgreSQL with pgvector. The default `DATABASE_URL` in `.env.example` uses the local Homebrew PostgreSQL socket at `/tmp` on port `5432`.
 
 An optional Compose service is included for a reproducible containerized database. It uses host port `5433` to avoid colliding with a local PostgreSQL server. If using Compose, set `DATABASE_URL` in `.env` to:
 
