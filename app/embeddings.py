@@ -1,35 +1,45 @@
-"""Local text embeddings using the all-MiniLM-L6-v2 model.
+"""Local text embeddings exposed as a LangChain ``Embeddings`` component.
 
-Embeddings run on the local machine (ONNX runtime, no PyTorch), so there is no
-API quota and no cost. The same model must be used for ingested chunks and for
-query text, otherwise the two vectors would live in different spaces and could
-not be compared.
+The vectors are produced on the local machine with ``all-MiniLM-L6-v2`` (ONNX
+runtime through fastembed), so there is no API quota and no cost. Implementing
+LangChain's ``Embeddings`` interface lets any LangChain vector store use this
+model directly, and guarantees the same model embeds both stored chunks and
+query text (they must share one vector space).
 """
 
-from collections.abc import Sequence
 from functools import lru_cache
+
+from langchain_core.embeddings import Embeddings
 
 from fastembed import TextEmbedding
 
 from app.config import get_settings
 
 
+class LocalFastEmbedEmbeddings(Embeddings):
+    """LangChain embeddings backed by a local fastembed ONNX model."""
+
+    def __init__(self, model_name: str) -> None:
+        """Load the ONNX model (downloaded once, then cached on disk)."""
+        self._model = TextEmbedding(model_name=model_name)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        """Embed many documents into 384-dimensional vectors.
+
+        Args:
+            texts: The chunks to embed.
+
+        Returns:
+            One vector per input text, in the same order.
+        """
+        return [vector.tolist() for vector in self._model.embed(list(texts))]
+
+    def embed_query(self, text: str) -> list[float]:
+        """Embed a single query string into one 384-dimensional vector."""
+        return next(iter(self._model.embed([text]))).tolist()
+
+
 @lru_cache(maxsize=1)
-def _get_model() -> TextEmbedding:
-    """Load and cache the embedding model (loading downloads it on first use)."""
-    return TextEmbedding(model_name=get_settings().embedding_model)
-
-
-def embed_texts(texts: Sequence[str]) -> list[list[float]]:
-    """Embed a batch of texts into 384-dimensional vectors.
-
-    Args:
-        texts: Texts to embed. An empty sequence returns an empty list.
-
-    Returns:
-        One vector per input text, in the same order.
-    """
-    if not texts:
-        return []
-    model = _get_model()
-    return [vector.tolist() for vector in model.embed(list(texts))]
+def get_embeddings() -> LocalFastEmbedEmbeddings:
+    """Return one cached embeddings instance for the running application."""
+    return LocalFastEmbedEmbeddings(get_settings().embedding_model)

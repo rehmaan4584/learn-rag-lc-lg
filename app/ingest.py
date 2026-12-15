@@ -1,64 +1,49 @@
-"""Ingestion pipeline: load documents, chunk, embed, and store in pgvector."""
+"""Ingestion pipeline: load documents, split, embed, and store via LangChain."""
 
-from pgvector import Vector
+from langchain_core.documents import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from app.chunking import chunk_text
 from app.config import get_settings
-from app.db import connect, init_schema
-from app.embeddings import embed_texts
-from app.loader import SourceDocument, load_documents
-
-_INSERT = """
-    INSERT INTO chunks (source, title, category, owner, chunk_index, content, embedding)
-    VALUES (%s, %s, %s, %s, %s, %s, %s)
-"""
+from app.loader import load_documents
+from app.vector_store import get_vector_store
 
 
-def build_rows(documents: list[SourceDocument]) -> list[tuple[object, ...]]:
-    """Turn documents into ``chunks`` table rows by chunking and embedding."""
+def split_documents(documents: list[Document]) -> list[Document]:
+    """Split loaded documents into overlapping character windows.
+
+    ``RecursiveCharacterTextSplitter`` tries paragraph, then sentence, then
+    word boundaries before cutting inside a word, so chunks stay readable.
+    ``add_start_index`` records where each chunk began in its file, which is
+    used to order and cite chunks.
+    """
     settings = get_settings()
-    rows: list[tuple[object, ...]] = []
-    for document in documents:
-        chunks = chunk_text(
-            document.text, settings.chunk_size, settings.chunk_overlap
-        )
-        for index, (content, embedding) in enumerate(
-            zip(chunks, embed_texts(chunks), strict=True)
-        ):
-            rows.append(
-                (
-                    document.source,
-                    document.title,
-                    document.category,
-                    document.owner,
-                    index,
-                    content,
-                    Vector(embedding),
-                )
-            )
-    return rows
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=settings.chunk_size_chars,
+        chunk_overlap=settings.chunk_overlap_chars,
+        add_start_index=True,
+    )
+    return splitter.split_documents(documents)
 
 
 def run_ingestion() -> int:
     """Rebuild the vector store from the documents on disk.
 
-    The existing contents are deleted first so ingestion is idempotent:
-    running it twice leaves the same rows.
+    The collection is deleted and recreated first so ingestion is idempotent:
+    running it twice leaves the same vectors.
 
     Returns:
         The number of chunks written.
     """
     documents = load_documents()
-    rows = build_rows(documents)
+    chunks = split_documents(documents)
+    if not chunks:
+        return 0
 
-    with connect() as conn:
-        init_schema(conn)
-        with conn.cursor() as cursor:
-            cursor.execute("DELETE FROM chunks")
-            if rows:
-                cursor.executemany(_INSERT, rows)
-
-    return len(rows)
+    store = get_vector_store()
+    store.delete_collection()
+    store.create_collection()
+    store.add_documents(chunks)
+    return len(chunks)
 
 
 def main() -> None:

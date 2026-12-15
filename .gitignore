@@ -1,7 +1,8 @@
 .venv/
 __pycache__/
 .pytest_cache/
-.env
 data/
 *.py[cod]
 .DS_Store
+config.bat
+node_modules

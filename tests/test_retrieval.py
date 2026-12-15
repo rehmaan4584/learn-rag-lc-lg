@@ -1,123 +1,86 @@
 """Retrieval tests that run against a real PostgreSQL + pgvector database.
 
-These tests use a separate database (default ``rag_kb_test``) so they never
-touch the development data. Set ``TEST_DATABASE_URL`` to point at another
-database. If the database is unreachable, the tests are skipped instead of
-failing, so the suite still runs on a machine without PostgreSQL.
+These tests use a separate database (default ``rag_kb_test``) and a separate
+collection, so they never touch the development data. If the database is
+unreachable, the tests are skipped instead of failing, so the suite still runs
+on a machine without PostgreSQL.
 """
 
 import os
-from collections.abc import Iterator
 
-import psycopg
 import pytest
-from pgvector import Vector
-from pgvector.psycopg import register_vector
+from langchain_core.documents import Document
+from langchain_postgres import PGVector
+from sqlalchemy import create_engine, text
 
-from app.db import init_schema
-from app.embeddings import embed_texts
-from app.retriever import retrieve, search_chunks
+from app.embeddings import get_embeddings
 
 TEST_DATABASE_URL = os.getenv(
-    "TEST_DATABASE_URL", "postgresql:///rag_kb_test?host=/tmp&port=5432"
+    "TEST_DATABASE_URL", "postgresql+psycopg:///rag_kb_test?host=/tmp&port=5432"
 )
-DIMENSIONS = 384
+TEST_COLLECTION = "company_kb_test"
 
-_INSERT = """
-    INSERT INTO chunks (source, title, category, owner, chunk_index, content, embedding)
-    VALUES (%s, %s, %s, %s, %s, %s, %s)
-"""
+_LEAVE = Document(
+    page_content="Full-time employees receive 20 days of paid annual leave each year.",
+    metadata={"source": "leave.md", "title": "Leave Policy", "category": "hr"},
+)
+_REFUND = Document(
+    page_content="Customers may request a refund within 14 days of the first charge.",
+    metadata={"source": "refund.md", "title": "Refund Policy", "category": "product"},
+)
+
+
+def _skip_if_unreachable() -> None:
+    """Skip the test when the test database cannot be reached."""
+    try:
+        engine = create_engine(TEST_DATABASE_URL)
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception as exc:  # pragma: no cover - environment dependent
+        pytest.skip(f"Test database unavailable: {exc}")
 
 
 @pytest.fixture
-def conn() -> Iterator[psycopg.Connection]:
-    """Yield an empty test database connection, or skip if unavailable."""
-    try:
-        connection = psycopg.connect(TEST_DATABASE_URL)
-        register_vector(connection)
-        init_schema(connection)
-        with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM chunks")
-        connection.commit()
-    except psycopg.Error as exc:  # pragma: no cover - environment dependent
-        pytest.skip(f"Test database unavailable: {exc}")
-
-    yield connection
-    connection.close()
-
-
-def _sparse_vector(high_index: int, low_index: int) -> list[float]:
-    """Return a two-peak vector used to control similarity in tests."""
-    vector = [0.0] * DIMENSIONS
-    vector[high_index] = 0.9
-    vector[low_index] = 0.1
-    return vector
+def store() -> PGVector:
+    """Yield a PGVector store with an empty test collection."""
+    _skip_if_unreachable()
+    vector_store = PGVector(
+        embeddings=get_embeddings(),
+        collection_name=TEST_COLLECTION,
+        connection=TEST_DATABASE_URL,
+        use_jsonb=True,
+    )
+    vector_store.delete_collection()
+    vector_store.create_collection()
+    yield vector_store
+    vector_store.delete_collection()
 
 
-def _insert_chunk(
-    conn: psycopg.Connection,
-    source: str,
-    category: str,
-    content: str,
-    embedding: list[float],
-) -> None:
-    """Insert one chunk row for the tests."""
-    with conn.cursor() as cursor:
-        cursor.execute(
-            _INSERT, (source, source, category, "owner", 0, content, Vector(embedding))
-        )
-    conn.commit()
-
-
-def test_search_chunks_orders_by_similarity(conn: psycopg.Connection) -> None:
+def test_search_returns_the_closest_document(store: PGVector) -> None:
     """The chunk closest in meaning to the query is returned first."""
-    near = _sparse_vector(high_index=0, low_index=1)
-    far = _sparse_vector(high_index=1, low_index=0)
-    query = [0.0] * DIMENSIONS
-    query[0] = 1.0
+    store.add_documents([_LEAVE, _REFUND])
 
-    _insert_chunk(conn, "far.md", "hr", "far content", far)
-    _insert_chunk(conn, "near.md", "hr", "near content", near)
+    results = store.similarity_search_with_relevance_scores(
+        "How many annual leave days do employees get?", k=2
+    )
 
-    results = search_chunks(conn, query, top_k=2)
-
-    assert [result.source for result in results] == ["near.md", "far.md"]
-    assert results[0].score > results[1].score
+    assert results
+    assert results[0][0].metadata["source"] == "leave.md"
 
 
-def test_search_chunks_filters_by_category(conn: psycopg.Connection) -> None:
-    """The optional category filter restricts which chunks are searched."""
-    query = [0.0] * DIMENSIONS
-    query[0] = 1.0
-    embedding = _sparse_vector(high_index=0, low_index=1)
+def test_filter_restricts_results_by_category(store: PGVector) -> None:
+    """A metadata filter returns only chunks from that category."""
+    store.add_documents([_LEAVE, _REFUND])
 
-    _insert_chunk(conn, "leave.md", "hr", "leave content", embedding)
-    _insert_chunk(conn, "refund.md", "product", "refund content", embedding)
+    results = store.similarity_search(
+        "policy details", k=5, filter={"category": {"$eq": "product"}}
+    )
 
-    filtered = search_chunks(conn, query, top_k=5, category="product")
-    unfiltered = search_chunks(conn, query, top_k=5)
-
-    assert [result.source for result in filtered] == ["refund.md"]
-    assert len(unfiltered) == 2
+    assert [document.metadata["source"] for document in results] == ["refund.md"]
 
 
-def test_retrieve_uses_the_embedding_model(conn: psycopg.Connection) -> None:
-    """End-to-end retrieval embeds the question and finds the matching chunk."""
-    documents = [
-        (
-            "leave.md",
-            "hr",
-            "Full-time employees receive 20 days of paid annual leave each year.",
-        ),
-        (
-            "refund.md",
-            "product",
-            "Customers may request a refund within 14 days of the first charge.",
-        ),
-    ]
-    for source, category, content in documents:
-        _insert_chunk(conn, source, category, content, embed_texts([content])[0])
+def test_search_without_matches_returns_empty(store: PGVector) -> None:
+    """An empty collection yields no results instead of an error."""
+    results = store.similarity_search_with_relevance_scores("anything", k=2)
 
-    results = retrieve(conn, "How many annual leave days do employees get?", top_k=2)
-
-    assert results[0].source == "leave.md"
+    assert results == []

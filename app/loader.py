@@ -1,20 +1,15 @@
-"""Read synthetic company documents from disk with their source metadata."""
+"""Read synthetic company documents from disk into LangChain ``Document``s.
 
-from dataclasses import dataclass
+A custom reader is kept (instead of the generic LangChain loaders) because our
+markdown files carry a small front-matter block that becomes the metadata used
+for filtering and for citing sources in answers.
+"""
+
 from pathlib import Path
 
+from langchain_core.documents import Document
+
 DOCUMENTS_DIR = Path(__file__).resolve().parents[1] / "data" / "documents"
-
-
-@dataclass(frozen=True)
-class SourceDocument:
-    """One knowledge-base document plus the metadata used for citations."""
-
-    source: str
-    title: str
-    category: str
-    owner: str
-    text: str
 
 
 def _parse_field(text: str, label: str) -> str | None:
@@ -26,15 +21,15 @@ def _parse_field(text: str, label: str) -> str | None:
     return None
 
 
-def load_documents(directory: Path = DOCUMENTS_DIR) -> list[SourceDocument]:
+def load_documents(directory: Path = DOCUMENTS_DIR) -> list[Document]:
     """Load every markdown document in ``directory`` sorted by file name.
 
     Args:
         directory: Folder that contains the generated ``.md`` documents.
 
     Returns:
-        A list of :class:`SourceDocument` with title, category, and owner
-        parsed from the document header.
+        One LangChain ``Document`` per file, carrying ``source``, ``title``,
+        ``category``, and ``owner`` in its metadata. Empty files are skipped.
 
     Raises:
         FileNotFoundError: If the directory does not exist. Run
@@ -46,7 +41,7 @@ def load_documents(directory: Path = DOCUMENTS_DIR) -> list[SourceDocument]:
             "Run `python -m scripts.generate_docs` first."
         )
 
-    documents: list[SourceDocument] = []
+    documents: list[Document] = []
     for path in sorted(directory.glob("*.md")):
         text = path.read_text(encoding="utf-8").strip()
         if not text:
@@ -56,12 +51,14 @@ def load_documents(directory: Path = DOCUMENTS_DIR) -> list[SourceDocument]:
             path.stem,
         )
         documents.append(
-            SourceDocument(
-                source=path.name,
-                title=title,
-                category=_parse_field(text, "Category") or "general",
-                owner=_parse_field(text, "Owner") or "unknown",
-                text=text,
+            Document(
+                page_content=text,
+                metadata={
+                    "source": path.name,
+                    "title": title,
+                    "category": _parse_field(text, "Category") or "general",
+                    "owner": _parse_field(text, "Owner") or "unknown",
+                },
             )
         )
     return documents
