@@ -22,7 +22,9 @@ class SourceChunk(BaseModel):
     title: str
     category: str
     owner: str
-    chunk_index: int
+    start_index: int | None = Field(
+        default=None, description="Character offset of the chunk in its file."
+    )
     score: float
 
 

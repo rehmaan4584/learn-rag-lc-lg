@@ -1,18 +1,16 @@
 """FastAPI application entry point."""
 
-import psycopg
 from fastapi import FastAPI, HTTPException
+from sqlalchemy.exc import OperationalError
 
 from app.config import get_settings
-from app.db import connect
-from app.llm import LLMError
-from app.rag import answer_question
+from app.rag import LLMError, answer_question
 from app.schemas import QueryRequest, QueryResponse, SourceChunk
 
 app = FastAPI(
     title="Company Knowledge Base Assistant",
     description="A learning project for a source-grounded document assistant.",
-    version="0.1.0",
+    version="0.2.0",
 )
 
 
@@ -34,11 +32,8 @@ def query(request: QueryRequest) -> QueryResponse:
     top_k = request.top_k or settings.top_k
 
     try:
-        with connect() as conn:
-            answer, chunks = answer_question(
-                conn, request.question, top_k, request.category
-            )
-    except psycopg.OperationalError as exc:
+        answer, chunks = answer_question(request.question, top_k, request.category)
+    except OperationalError as exc:
         raise HTTPException(
             status_code=503, detail="Vector database is unavailable"
         ) from exc
@@ -53,7 +48,7 @@ def query(request: QueryRequest) -> QueryResponse:
                 title=chunk.title,
                 category=chunk.category,
                 owner=chunk.owner,
-                chunk_index=chunk.chunk_index,
+                start_index=chunk.start_index,
                 score=chunk.score,
             )
             for chunk in chunks

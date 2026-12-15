@@ -34,7 +34,7 @@ Embeddings are used to find relevant text by meaning. The LLM receives the origi
 
 1. **Phase 0 - Bootstrap:** configuration, health endpoint, synthetic documents, and project setup.
 2. **Phase 1 - Raw SDK RAG:** ingestion, chunking, local embeddings, pgvector retrieval, Gemini answers, and tests.
-3. **Phase 2 - LangChain:** refactor the RAG components to LangChain abstractions.
+3. **Phase 2 - LangChain:** the same pipelines rebuilt on LangChain abstractions (embeddings, splitter, `PGVector`, prompt, chat model).
 4. **Phase 3 - LangGraph:** model the RAG flow as an explicit graph.
 5. **Phase 4 - LangSmith:** tracing and evaluation.
 
@@ -58,9 +58,9 @@ Check `http://127.0.0.1:8000/health`. It should return `{"status":"ok"}`.
 
 The generated documents are synthetic examples for development, not real company policies. They are written under `data/` and are intentionally excluded from Git.
 
-## Phase 1 - Raw SDK RAG
+## Ingestion and query (LangChain)
 
-Phase 1 adds the ingestion and query pipelines. Retrieval uses pgvector, embeddings run locally with the `all-MiniLM-L6-v2` model (384 dimensions, ONNX runtime via `fastembed`, so no PyTorch and no API quota), and answers come from Gemini.
+Retrieval uses pgvector, embeddings run locally with the `all-MiniLM-L6-v2` model (384 dimensions, ONNX runtime via `fastembed`, so no PyTorch and no API quota), and answers come from Gemini through LangChain.
 
 ### One-time database setup
 
@@ -73,7 +73,7 @@ psql -h /tmp -p 5432 -d rag_kb_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
 
 ### Ingest the documents
 
-Chunking and embedding happen here; the result is written to the `chunks` table.
+Documents are split with `RecursiveCharacterTextSplitter`, embedded locally, and stored by LangChain's `PGVector`. The store keeps this project's vectors under the `COLLECTION_NAME` collection inside its own `langchain_pg_collection` and `langchain_pg_embedding` tables.
 
 ```bash
 python -m app.ingest
@@ -100,12 +100,12 @@ The retrieval tests run against the `rag_kb_test` database and are skipped autom
 
 ## PostgreSQL options
 
-Phase 1 connects to PostgreSQL with pgvector. The default `DATABASE_URL` in `.env.example` uses the local Homebrew PostgreSQL socket at `/tmp` on port `5432`.
+The API connects to PostgreSQL with pgvector. The default `DATABASE_URL` in `.env.example` uses the local Homebrew PostgreSQL socket at `/tmp` on port `5432`.
 
 An optional Compose service is included for a reproducible containerized database. It uses host port `5433` to avoid colliding with a local PostgreSQL server. If using Compose, set `DATABASE_URL` in `.env` to:
 
 ```text
-postgresql://rag_user:local_dev_only@localhost:5433/rag_kb
+postgresql+psycopg://rag_user:local_dev_only@localhost:5433/rag_kb
 ```
 
 The Compose password is for local development only. Do not use it in a deployed environment.
