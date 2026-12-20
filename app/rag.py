@@ -1,14 +1,12 @@
-"""The query pipeline: retrieve context from PGVector, then answer with Gemini."""
+"""The query pipeline: run the LangGraph flow, then map chunks for the API."""
 
 from dataclasses import dataclass
 
 from langchain_core.documents import Document
-from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from app.config import get_settings
-from app.vector_store import get_vector_store
 
 NO_CONTEXT_ANSWER = "I don't know based on the company knowledge base."
 
@@ -90,18 +88,19 @@ def answer_question(
         chunk matches, the model is not called and ``NO_CONTEXT_ANSWER`` is
         returned with an empty source list.
     """
-    vector_store = get_vector_store()
-    filter_expression = {"category": {"$eq": category}} if category else None
-    scored = vector_store.similarity_search_with_relevance_scores(
-        question, k=top_k, filter=filter_expression
+    from app.graph import get_graph
+    result = get_graph().invoke(
+        {
+            "question": question,
+            "top_k": top_k,
+            "category": category,
+            "documents": [],
+            "scores": [],
+            "answer": "",
+        }
     )
-    if not scored:
-        return NO_CONTEXT_ANSWER, []
-
-    documents = [document for document, _ in scored]
-    chain = _PROMPT | _get_llm() | StrOutputParser()
-    answer = chain.invoke(
-        {"context": _format_docs(documents), "question": question}
-    )
-    chunks = [_to_chunk(document, score) for document, score in scored]
-    return answer, chunks
+    chunks = [
+        _to_chunk(document, score)
+        for document, score in zip(result["documents"], result["scores"])
+    ]
+    return result["answer"], chunks

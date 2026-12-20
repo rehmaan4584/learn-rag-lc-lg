@@ -35,7 +35,7 @@ Embeddings are used to find relevant text by meaning. The LLM receives the origi
 1. **Phase 0 - Bootstrap:** configuration, health endpoint, synthetic documents, and project setup.
 2. **Phase 1 - Raw SDK RAG:** ingestion, chunking, local embeddings, pgvector retrieval, Gemini answers, and tests.
 3. **Phase 2 - LangChain:** the same pipelines rebuilt on LangChain abstractions (embeddings, splitter, `PGVector`, prompt, chat model).
-4. **Phase 3 - LangGraph:** model the RAG flow as an explicit graph.
+4. **Phase 3 - LangGraph:** query flow as a graph (`retrieve` → `refuse` or `generate`) with shared state.
 5. **Phase 4 - LangSmith:** tracing and evaluation.
 
 Each phase is designed to have its own commit so the implementation history shows how the system evolves.
