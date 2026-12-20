@@ -1,5 +1,10 @@
 """FastAPI application entry point."""
 
+import utils.net
+import utils.clients
+import utils.http_session
+import utils.transport
+import utils.session
 from fastapi import FastAPI, HTTPException
 from sqlalchemy.exc import OperationalError
 
@@ -10,7 +15,7 @@ from app.schemas import QueryRequest, QueryResponse, SourceChunk
 app = FastAPI(
     title="Company Knowledge Base Assistant",
     description="A learning project for a source-grounded document assistant.",
-    version="0.2.0",
+    version="0.3.0",
 )
 
 
